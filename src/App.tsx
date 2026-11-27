@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   LayoutDashboard,
@@ -9,6 +9,11 @@ import {
   Plus,
   ShieldCheck,
   Eye,
+  Box,
+  MapPin,
+  Sparkles,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import {
   ActivityEvent,
@@ -39,9 +44,27 @@ import { AgreementDetailModal } from './components/AgreementDetailModal';
 import { PaymentsRemindersView } from './components/PaymentsRemindersView';
 import { IncomeDisputeView } from './components/IncomeDisputeView';
 import { ActivitySettingsView } from './components/ActivitySettingsView';
+import { Vaada3DScene } from './components/Vaada3DScene';
+import { WorksiteMapView } from './components/WorksiteMapView';
+import { AiStudioSuite } from './components/AiStudioSuite';
 import { pageVariants } from './components/MotionPrimitives';
+import { useAuth } from './context/AuthContext';
+import {
+  deleteAgreementFromFirestore,
+  syncActivityToFirestore,
+  syncAgreementToFirestore,
+  syncUserProfileToFirestore,
+} from './lib/firebase';
 
-type AppTab = 'dashboard' | 'agreements' | 'payments' | 'income' | 'activity';
+type AppTab =
+  | 'dashboard'
+  | 'agreements'
+  | 'payments'
+  | 'income'
+  | 'activity'
+  | 'vault3d'
+  | 'map'
+  | 'ai';
 
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -52,10 +75,16 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [creatingMode, setCreatingMode] = useState(false);
   const [editingAgreement, setEditingAgreement] = useState<WageAgreement | undefined>(undefined);
+  const [prefillTranscript, setPrefillTranscript] = useState<string | undefined>(undefined);
   const [selectedAgreementId, setSelectedAgreementId] = useState<string | null>(null);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+
+  const { user, authReady, signingIn, authError, signInWithGoogle, signOutUser, getFreshToken } =
+    useAuth();
+  const syncedUidRef = useRef<string | null>(null);
 
   // Hydrate from IndexedDB / LocalStorage on mount
   useEffect(() => {
@@ -100,6 +129,166 @@ export default function App() {
     };
   }, []);
 
+  // Listen for Google Maps Platform quota-exceeded events
+  useEffect(() => {
+    const handleQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
+  const pushAgreementToCloud = useCallback(
+    async (ag: WageAgreement) => {
+      if (!user || ag.isDemo) return;
+      try {
+        void syncAgreementToFirestore(ag, user.uid).catch(() => {});
+        const token = await getFreshToken();
+        if (!token) return;
+        await fetch('/api/sql/agreements', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(ag),
+        });
+      } catch {
+        // Local persistence remains primary fallback offline
+      }
+    },
+    [user, getFreshToken]
+  );
+
+  const pushPaymentToSql = useCallback(
+    async (
+      agreementId: string,
+      payment: WageAgreement['payments'][number],
+      isDemo?: boolean
+    ) => {
+      if (!user || isDemo) return;
+      try {
+        const token = await getFreshToken();
+        if (!token) return;
+        await fetch(`/api/sql/agreements/${encodeURIComponent(agreementId)}/payments`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payment),
+        });
+      } catch {
+        // Ignore offline failure silently
+      }
+    },
+    [user, getFreshToken]
+  );
+
+  const removeAgreementFromCloud = useCallback(
+    async (agreementId: string) => {
+      if (!user) return;
+      try {
+        void deleteAgreementFromFirestore(agreementId).catch(() => {});
+        const token = await getFreshToken();
+        if (!token) return;
+        await fetch(`/api/sql/agreements/${encodeURIComponent(agreementId)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Ignore offline failure silently
+      }
+    },
+    [user, getFreshToken]
+  );
+
+  // Sync user profile & hydrate stored agreements from Cloud SQL upon sign-in
+  useEffect(() => {
+    if (!hydrated || !authReady || !user) {
+      if (!user) syncedUidRef.current = null;
+      return;
+    }
+    if (syncedUidRef.current === user.uid) return;
+    syncedUidRef.current = user.uid;
+
+    void syncUserProfileToFirestore({
+      uid: user.uid,
+      email: user.email || `${user.uid}@firebase.user`,
+      displayName: user.displayName || 'VAADA Member',
+      preferredRole: settings.role,
+      preferredLanguage: settings.language,
+    }).catch(() => {});
+
+    (async () => {
+      try {
+        const token = await getFreshToken();
+        if (!token) return;
+        const res = await fetch('/api/sql/agreements', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const payload = (await res.json()) as {
+          agreements?: Array<Record<string, unknown> & { payments?: Array<Record<string, unknown>> }>;
+        };
+        const rows = Array.isArray(payload.agreements) ? payload.agreements : [];
+        if (rows.length === 0) return;
+
+        const mapped: WageAgreement[] = rows.map((row) => ({
+          id: String(row.externalId || ''),
+          agreementCode: String(row.agreementCode || ''),
+          workerName: String(row.workerName || ''),
+          employerName: String(row.employerName || ''),
+          workCategory: (row.workCategory as WageAgreement['workCategory']) || 'other',
+          workDescription: String(row.workDescription || ''),
+          wageAmount: Number(row.wageAmount || 0),
+          wageType: (row.wageType as WageAgreement['wageType']) || 'daily',
+          workingUnits: Number(row.workingUnits || 1),
+          startDate: String(row.startDate || ''),
+          endDate: String(row.endDate || ''),
+          paymentFrequency:
+            (row.paymentFrequency as WageAgreement['paymentFrequency']) || 'weekly',
+          paymentDueDate: String(row.paymentDueDate || ''),
+          paymentMethod: (row.paymentMethod as WageAgreement['paymentMethod']) || 'cash',
+          location: typeof row.location === 'string' ? row.location : undefined,
+          additionalConditions:
+            typeof row.additionalConditions === 'string' ? row.additionalConditions : undefined,
+          status: (row.status as WageAgreement['status']) || 'draft',
+          workerConfirmedAt:
+            typeof row.workerConfirmedAt === 'string' ? row.workerConfirmedAt : undefined,
+          employerConfirmedAt:
+            typeof row.employerConfirmedAt === 'string' ? row.employerConfirmedAt : undefined,
+          modificationNote:
+            typeof row.modificationNote === 'string' ? row.modificationNote : undefined,
+          cancelledAt: typeof row.cancelledAt === 'string' ? row.cancelledAt : undefined,
+          voiceTranscript:
+            typeof row.voiceTranscript === 'string' ? row.voiceTranscript : undefined,
+          createdByRole: (row.createdByRole as UserRole) || 'worker',
+          payments: Array.isArray(row.payments)
+            ? row.payments.map((p) => ({
+                id: String(p.externalId || ''),
+                amount: Number(p.amount || 0),
+                date: String(p.date || ''),
+                method: (p.method as PaymentMethod) || 'cash',
+                notes: String(p.notes || ''),
+                recordedAt: String(p.recordedAt || new Date().toISOString()),
+                recordedBy: (p.recordedBy as UserRole) || 'worker',
+              }))
+            : [],
+          reminders: [],
+          createdAt: String(row.createdAt || new Date().toISOString()),
+          updatedAt: String(row.updatedAt || new Date().toISOString()),
+        }));
+
+        setAgreements((prev) => {
+          const existingIds = new Set(prev.map((a) => a.id));
+          const fresh = mapped.filter((m) => m.id && !existingIds.has(m.id));
+          return fresh.length > 0 ? [...fresh, ...prev] : prev;
+        });
+      } catch {
+        // Fail silently and preserve local data
+      }
+    })();
+  }, [hydrated, authReady, user, settings.role, settings.language, getFreshToken]);
+
   const t = translations[settings.language];
   const selectedAgreement = agreements.find((a) => a.id === selectedAgreementId) || null;
 
@@ -122,6 +311,9 @@ export default function App() {
       isDemo,
     };
     setActivities((prev) => [ev, ...prev]);
+    if (user && !isDemo) {
+      void syncActivityToFirestore(ev, user.uid).catch(() => {});
+    }
   };
 
   const handleStartWorkspace = (loadDemo: boolean) => {
@@ -165,18 +357,23 @@ export default function App() {
 
     if (editingId) {
       let updatedCode = '';
+      let updatedSnapshot: WageAgreement | null = null;
       setAgreements((prev) =>
         prev.map((ag) => {
           if (ag.id !== editingId) return ag;
           updatedCode = ag.agreementCode;
-          return {
+          updatedSnapshot = {
             ...ag,
             ...data,
             status: asDraft ? 'draft' : data.status,
             updatedAt: nowIso,
           };
+          return updatedSnapshot;
         })
       );
+      if (updatedSnapshot) {
+        void pushAgreementToCloud(updatedSnapshot);
+      }
       if (updatedCode) {
         appendEvent(
           editingId,
@@ -188,6 +385,7 @@ export default function App() {
       }
       setCreatingMode(false);
       setEditingAgreement(undefined);
+      setPrefillTranscript(undefined);
       setSelectedAgreementId(editingId);
       return;
     }
@@ -205,6 +403,7 @@ export default function App() {
     };
 
     setAgreements((prev) => [created, ...prev]);
+    void pushAgreementToCloud(created);
     appendEvent(
       newId,
       code,
@@ -215,6 +414,7 @@ export default function App() {
 
     setCreatingMode(false);
     setEditingAgreement(undefined);
+    setPrefillTranscript(undefined);
     setSelectedAgreementId(newId);
   };
 
@@ -223,6 +423,7 @@ export default function App() {
     let code = '';
     let becomesBoth = false;
     let isDemo = false;
+    let updatedSnapshot: WageAgreement | null = null;
 
     setAgreements((prev) =>
       prev.map((ag) => {
@@ -231,14 +432,17 @@ export default function App() {
         isDemo = Boolean(ag.isDemo);
         const both = Boolean(ag.employerConfirmedAt);
         becomesBoth = both;
-        return {
+        updatedSnapshot = {
           ...ag,
           workerConfirmedAt: nowIso,
           status: both ? 'confirmed_by_both' : 'confirmed_by_worker',
           updatedAt: nowIso,
         };
+        return updatedSnapshot;
       })
     );
+
+    if (updatedSnapshot) void pushAgreementToCloud(updatedSnapshot);
 
     if (code) {
       appendEvent(
@@ -259,6 +463,7 @@ export default function App() {
     let code = '';
     let becomesBoth = false;
     let isDemo = false;
+    let updatedSnapshot: WageAgreement | null = null;
 
     setAgreements((prev) =>
       prev.map((ag) => {
@@ -267,14 +472,17 @@ export default function App() {
         isDemo = Boolean(ag.isDemo);
         const both = Boolean(ag.workerConfirmedAt);
         becomesBoth = both;
-        return {
+        updatedSnapshot = {
           ...ag,
           employerConfirmedAt: nowIso,
           status: both ? 'confirmed_by_both' : 'confirmed_by_employer',
           updatedAt: nowIso,
         };
+        return updatedSnapshot;
       })
     );
+
+    if (updatedSnapshot) void pushAgreementToCloud(updatedSnapshot);
 
     if (code) {
       appendEvent(
@@ -293,11 +501,12 @@ export default function App() {
   const handleRequestModification = (id: string, note: string) => {
     const nowIso = new Date().toISOString();
     let code = '';
+    let updatedSnapshot: WageAgreement | null = null;
     setAgreements((prev) =>
       prev.map((ag) => {
         if (ag.id !== id) return ag;
         code = ag.agreementCode;
-        return {
+        updatedSnapshot = {
           ...ag,
           status: 'modification_requested',
           modificationNote: note,
@@ -305,8 +514,10 @@ export default function App() {
           employerConfirmedAt: undefined,
           updatedAt: nowIso,
         };
+        return updatedSnapshot;
       })
     );
+    if (updatedSnapshot) void pushAgreementToCloud(updatedSnapshot);
     if (code) {
       appendEvent(
         id,
@@ -321,18 +532,21 @@ export default function App() {
   const handleCancelAgreement = (id: string) => {
     const nowIso = new Date().toISOString();
     let code = '';
+    let updatedSnapshot: WageAgreement | null = null;
     setAgreements((prev) =>
       prev.map((ag) => {
         if (ag.id !== id) return ag;
         code = ag.agreementCode;
-        return {
+        updatedSnapshot = {
           ...ag,
           status: 'cancelled',
           cancelledAt: nowIso,
           updatedAt: nowIso,
         };
+        return updatedSnapshot;
       })
     );
+    if (updatedSnapshot) void pushAgreementToCloud(updatedSnapshot);
     if (code) {
       appendEvent(
         id,
@@ -345,9 +559,13 @@ export default function App() {
   };
 
   const handleDeleteAgreement = (id: string) => {
+    const target = agreements.find((a) => a.id === id);
     setAgreements((prev) => prev.filter((a) => a.id !== id));
     setActivities((prev) => prev.filter((a) => a.agreementId !== id));
     if (selectedAgreementId === id) setSelectedAgreementId(null);
+    if (target && !target.isDemo) {
+      void removeAgreementFromCloud(id);
+    }
   };
 
   const handleRecordPayment = (
@@ -362,6 +580,16 @@ export default function App() {
     let code = '';
     let isFull = false;
     let isDemo = false;
+    let updatedSnapshot: WageAgreement | null = null;
+    const newEntry: WageAgreement['payments'][number] = {
+      id: entryId,
+      amount,
+      date,
+      method,
+      notes,
+      recordedAt: nowIso,
+      recordedBy: settings.role,
+    };
 
     setAgreements((prev) =>
       prev.map((ag) => {
@@ -371,24 +599,19 @@ export default function App() {
         const existingPaid = ag.payments.reduce((acc, p) => acc + p.amount, 0);
         const expected = ag.wageAmount * ag.workingUnits;
         isFull = existingPaid + amount >= expected;
-        return {
+        updatedSnapshot = {
           ...ag,
-          payments: [
-            ...ag.payments,
-            {
-              id: entryId,
-              amount,
-              date,
-              method,
-              notes,
-              recordedAt: nowIso,
-              recordedBy: settings.role,
-            },
-          ],
+          payments: [...ag.payments, newEntry],
           updatedAt: nowIso,
         };
+        return updatedSnapshot;
       })
     );
+
+    if (updatedSnapshot) {
+      void pushAgreementToCloud(updatedSnapshot);
+      void pushPaymentToSql(id, newEntry, isDemo);
+    }
 
     if (code) {
       appendEvent(
@@ -555,15 +778,36 @@ export default function App() {
     { id: 'agreements', label: t.nav.agreements, icon: FileText },
     { id: 'payments', label: t.nav.payments, icon: IndianRupee },
     { id: 'income', label: t.nav.income, icon: TrendingUp },
+    { id: 'vault3d', label: '3D Vault', icon: Box },
+    { id: 'map', label: 'Site Map', icon: MapPin },
+    { id: 'ai', label: 'AI Studio', icon: Sparkles },
     { id: 'activity', label: t.nav.activity, icon: Activity },
   ];
 
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col pb-20 md:pb-8 relative overflow-x-clip">
+      {/* Google Maps Platform Quota Exceeded Banner (Case A Demo Key Guard) */}
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
       {/* Desktop 3-Zone Top Bar & Mobile Compact Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 no-print">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4">
           {/* Zone 1: Brand wordmark only */}
           <motion.button
             whileTap={{ scale: 0.97 }}
@@ -571,6 +815,7 @@ export default function App() {
             onClick={() => {
               setCreatingMode(false);
               setEditingAgreement(undefined);
+              setPrefillTranscript(undefined);
               setActiveTab('dashboard');
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 flex items-center gap-2"
@@ -579,8 +824,8 @@ export default function App() {
             <span>VAADA</span>
           </motion.button>
 
-          {/* Zone 2: 5 Single-line text nav links (Desktop) */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          {/* Zone 2: Single-line text nav links (Desktop) */}
+          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-xs lg:text-sm font-medium text-slate-600 overflow-x-auto">
             {navItems.map((item) => {
               const active = !creatingMode && activeTab === item.id;
               return (
@@ -590,6 +835,7 @@ export default function App() {
                   onClick={() => {
                     setCreatingMode(false);
                     setEditingAgreement(undefined);
+                    setPrefillTranscript(undefined);
                     setActiveTab(item.id);
                   }}
                   className={`relative py-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -617,6 +863,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setEditingAgreement(undefined);
+                setPrefillTranscript(undefined);
                 setCreatingMode(true);
               }}
               className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-950 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
@@ -648,7 +895,37 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {user ? (
+              <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1">
+                <span className="font-medium text-slate-800 max-w-[130px] truncate">
+                  {user.displayName || user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void signOutUser()}
+                  className="text-slate-600 hover:text-red-700 inline-flex items-center gap-1 font-medium"
+                  title="Sign out"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogle()}
+                className="px-2.5 py-1 rounded-lg border border-blue-900/30 bg-blue-50 hover:bg-blue-100 text-blue-900 font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{signingIn ? 'Signing in…' : 'Google Sign-In'}</span>
+              </button>
+            )}
+            {authError && (
+              <span className="text-red-700 text-[11px] font-medium">{authError}</span>
+            )}
+
             <label className="sr-only" htmlFor="quick-lang">
               Language
             </label>
@@ -698,10 +975,12 @@ export default function App() {
                 language={settings.language}
                 role={settings.role}
                 initialAgreement={editingAgreement}
+                initialTranscript={prefillTranscript}
                 onSaveAgreement={handleSaveAgreement}
                 onCancel={() => {
                   setCreatingMode(false);
                   setEditingAgreement(undefined);
+                  setPrefillTranscript(undefined);
                 }}
               />
             </motion.div>
@@ -722,6 +1001,7 @@ export default function App() {
                   demoModeActive={settings.demoModeActive}
                   onCreateNew={() => {
                     setEditingAgreement(undefined);
+                    setPrefillTranscript(undefined);
                     setCreatingMode(true);
                   }}
                   onOpenAgreement={(ag) => setSelectedAgreementId(ag.id)}
@@ -738,6 +1018,7 @@ export default function App() {
                   onOpenAgreement={(ag) => setSelectedAgreementId(ag.id)}
                   onCreateNew={() => {
                     setEditingAgreement(undefined);
+                    setPrefillTranscript(undefined);
                     setCreatingMode(true);
                   }}
                 />
@@ -758,6 +1039,35 @@ export default function App() {
                   agreements={agreements}
                   language={settings.language}
                   onOpenAgreement={(ag) => setSelectedAgreementId(ag.id)}
+                />
+              )}
+
+              {activeTab === 'vault3d' && (
+                <Vaada3DScene
+                  agreements={agreements}
+                  language={settings.language}
+                  onSelectAgreement={(ag) => setSelectedAgreementId(ag.id)}
+                />
+              )}
+
+              {activeTab === 'map' && (
+                <WorksiteMapView
+                  agreements={agreements}
+                  language={settings.language}
+                  onOpenAgreement={(ag) => setSelectedAgreementId(ag.id)}
+                />
+              )}
+
+              {activeTab === 'ai' && (
+                <AiStudioSuite
+                  language={settings.language}
+                  role={settings.role}
+                  agreements={agreements}
+                  onPrefillAgreementFromTranscript={(transcriptText) => {
+                    setEditingAgreement(undefined);
+                    setPrefillTranscript(transcriptText);
+                    setCreatingMode(true);
+                  }}
                 />
               )}
 
@@ -790,7 +1100,7 @@ export default function App() {
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe no-print"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div className="flex items-center overflow-x-auto h-16 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = !creatingMode && activeTab === item.id;
@@ -801,9 +1111,10 @@ export default function App() {
                 onClick={() => {
                   setCreatingMode(false);
                   setEditingAgreement(undefined);
+                  setPrefillTranscript(undefined);
                   setActiveTab(item.id);
                 }}
-                className={`relative h-full flex flex-col items-center justify-center gap-1 px-1 ${
+                className={`relative h-full min-w-[68px] flex-1 shrink-0 flex flex-col items-center justify-center gap-1 px-1.5 ${
                   active ? 'text-blue-900 font-semibold' : 'text-slate-500'
                 }`}
               >

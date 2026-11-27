@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Mic,
@@ -42,6 +42,7 @@ interface AgreementCreatorProps {
   language: Language;
   role: UserRole;
   initialAgreement?: WageAgreement;
+  initialTranscript?: string;
   onSaveAgreement: (
     data: Omit<
       WageAgreement,
@@ -68,6 +69,7 @@ export const AgreementCreator: React.FC<AgreementCreatorProps> = ({
   language,
   role,
   initialAgreement,
+  initialTranscript,
   onSaveAgreement,
   onCancel,
 }) => {
@@ -113,7 +115,9 @@ export const AgreementCreator: React.FC<AgreementCreatorProps> = ({
   );
 
   // Voice & Transcript State
-  const [transcript, setTranscript] = useState(initialAgreement?.voiceTranscript || '');
+  const [transcript, setTranscript] = useState(
+    initialAgreement?.voiceTranscript || initialTranscript || ''
+  );
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [parseFeedback, setParseFeedback] = useState<string | null>(null);
@@ -197,6 +201,15 @@ export const AgreementCreator: React.FC<AgreementCreatorProps> = ({
       );
     }
   };
+
+  useEffect(() => {
+    if (initialTranscript && !initialAgreement) {
+      setTranscript(initialTranscript);
+      applyParsedTranscript(initialTranscript);
+    }
+    // Run once when prefill transcript is provided on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTranscript]);
 
   const handleToggleListening = () => {
     setVoiceError(null);

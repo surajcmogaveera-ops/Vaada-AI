@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private user workspace preferences and isolated PII for an authenticated VAADA user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "preferredRole": {
+          "type": "string",
+          "enum": ["worker", "employer"]
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "hi", "kn"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "preferredRole", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "WageAgreementDoc": {
+      "title": "WageAgreementDoc",
+      "description": "Cloud-synced VAADA wage agreement snapshot owned by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "agreementCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "employerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "workCategory": {
+          "type": "string",
+          "enum": ["construction", "domestic", "driver", "agriculture", "painting", "plumbing_electrical", "delivery", "other"]
+        },
+        "workDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "wageAmount": {
+          "type": "number"
+        },
+        "wageType": {
+          "type": "string",
+          "enum": ["daily", "hourly"]
+        },
+        "workingUnits": {
+          "type": "number"
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "paymentFrequency": {
+          "type": "string",
+          "enum": ["daily", "weekly", "upon_completion", "monthly"]
+        },
+        "paymentDueDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash", "upi", "bank_transfer"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "additionalConditions": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "pending_worker", "pending_employer", "confirmed_by_worker", "confirmed_by_employer", "confirmed_by_both", "modification_requested", "cancelled"]
+        },
+        "totalPaid": {
+          "type": "number"
+        },
+        "createdByRole": {
+          "type": "string",
+          "enum": ["worker", "employer"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "agreementCode",
+        "ownerUid",
+        "workerName",
+        "employerName",
+        "workCategory",
+        "workDescription",
+        "wageAmount",
+        "wageType",
+        "workingUnits",
+        "startDate",
+        "endDate",
+        "paymentFrequency",
+        "paymentDueDate",
+        "paymentMethod",
+        "status",
+        "totalPaid",
+        "createdByRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLogDoc": {
+      "title": "ActivityLogDoc",
+      "description": "Immutable activity audit log event synced for an authenticated VAADA user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "agreementId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "agreementCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "actor": {
+          "type": "string",
+          "enum": ["worker", "employer", "system"]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "agreementId", "agreementCode", "type", "actor", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private PII and role/language preferences for the authenticated user."
+    },
+    "/agreements/{agreementId}": {
+      "schema": { "$ref": "#/entities/WageAgreementDoc" },
+      "description": "Cloud-synced wage agreement snapshots strictly scoped to ownerUid."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLogDoc" },
+      "description": "Audit activity trail events strictly scoped to ownerUid."
+    }
+  }
+}

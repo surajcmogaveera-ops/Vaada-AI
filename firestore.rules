@@ -1,0 +1,168 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Entity Validator: UserPrivateProfile
+    function isValidUserPrivateProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'preferredRole', 'preferredLanguage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'preferredRole', 'preferredLanguage', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.preferredRole in ['worker', 'employer']
+        && data.preferredLanguage in ['en', 'hi', 'kn']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Validator: WageAgreementDoc
+    function isValidAgreementDoc(data) {
+      return data.keys().hasAll([
+          'id', 'agreementCode', 'ownerUid', 'workerName', 'employerName',
+          'workCategory', 'workDescription', 'wageAmount', 'wageType',
+          'workingUnits', 'startDate', 'endDate', 'paymentFrequency',
+          'paymentDueDate', 'paymentMethod', 'status', 'totalPaid',
+          'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'agreementCode', 'ownerUid', 'workerName', 'employerName',
+          'workCategory', 'workDescription', 'wageAmount', 'wageType',
+          'workingUnits', 'startDate', 'endDate', 'paymentFrequency',
+          'paymentDueDate', 'paymentMethod', 'location', 'additionalConditions',
+          'status', 'totalPaid', 'createdByRole', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.agreementCode is string && data.agreementCode.size() >= 4 && data.agreementCode.size() <= 32 && data.agreementCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 120
+        && data.employerName is string && data.employerName.size() >= 1 && data.employerName.size() <= 120
+        && data.workCategory in ['construction', 'domestic', 'driver', 'agriculture', 'painting', 'plumbing_electrical', 'delivery', 'other']
+        && data.workDescription is string && data.workDescription.size() >= 1 && data.workDescription.size() <= 500
+        && data.wageAmount is number && data.wageAmount > 0 && data.wageAmount <= 1000000
+        && data.wageType in ['daily', 'hourly']
+        && data.workingUnits is number && data.workingUnits > 0 && data.workingUnits <= 3650
+        && data.startDate is string && data.startDate.size() == 10
+        && data.endDate is string && data.endDate.size() == 10
+        && data.paymentFrequency in ['daily', 'weekly', 'upon_completion', 'monthly']
+        && data.paymentDueDate is string && data.paymentDueDate.size() == 10
+        && data.paymentMethod in ['cash', 'upi', 'bank_transfer']
+        && (!('location' in data) || (data.location is string && data.location.size() <= 200))
+        && (!('additionalConditions' in data) || (data.additionalConditions is string && data.additionalConditions.size() <= 500))
+        && data.status in ['draft', 'pending_worker', 'pending_employer', 'confirmed_by_worker', 'confirmed_by_employer', 'confirmed_by_both', 'modification_requested', 'cancelled']
+        && data.totalPaid is number && data.totalPaid >= 0 && data.totalPaid <= 100000000
+        && data.createdByRole in ['worker', 'employer']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Entity Validator: ActivityLogDoc
+    function isValidActivityDoc(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'agreementId', 'agreementCode', 'type', 'actor', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'agreementId', 'agreementCode', 'type', 'actor', 'summary', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidId(data.agreementId)
+        && data.agreementCode is string && data.agreementCode.size() >= 4 && data.agreementCode.size() <= 32
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 64
+        && data.actor in ['worker', 'employer', 'system']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // Private PII collection: /users/{userId}/private/{docId}
+    match /users/{userId}/private/{docId} {
+      allow get: if isVerifiedUser() && request.auth.uid == userId && isValidId(userId) && isValidId(docId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isValidId(docId)
+        && isValidUserPrivateProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && request.auth.uid == userId
+        && isValidId(userId)
+        && isValidId(docId)
+        && isValidUserPrivateProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredRole', 'preferredLanguage', 'updatedAt']);
+      allow delete: if isVerifiedUser() && request.auth.uid == userId && isValidId(userId) && isValidId(docId);
+    }
+
+    // Cloud-synced agreements: /agreements/{agreementId}
+    match /agreements/{agreementId} {
+      allow get: if isVerifiedUser() && isValidId(agreementId) && existing().ownerUid == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(agreementId)
+        && isValidAgreementDoc(incoming())
+        && incoming().id == agreementId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(agreementId)
+        && isValidAgreementDoc(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id
+        && incoming().agreementCode == existing().agreementCode
+        && incoming().createdByRole == existing().createdByRole
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'cancelled'
+        && (
+          // Action: Confirm or update status/payment totals
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'totalPaid', 'updatedAt'])
+          ||
+          // Action: Edit agreement terms
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'workerName', 'employerName', 'workCategory', 'workDescription',
+            'wageAmount', 'wageType', 'workingUnits', 'startDate', 'endDate',
+            'paymentFrequency', 'paymentDueDate', 'paymentMethod', 'location',
+            'additionalConditions', 'status', 'totalPaid', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(agreementId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // Cloud-synced activity events: /activities/{activityId}
+    match /activities/{activityId} {
+      allow get: if isVerifiedUser() && isValidId(activityId) && existing().ownerUid == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(activityId)
+        && isValidActivityDoc(incoming())
+        && incoming().id == activityId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(activityId) && existing().ownerUid == request.auth.uid;
+    }
+  }
+}
