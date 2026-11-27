@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Kannada', system-ui, sans-serif;
+    --font-body: 'Public Sans', 'Noto Sans Devanagari', 'Noto Sans Kannada', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #F8FAFC;
+    color: #0F172A;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessibility Mode (Large text, high contrast, generous touch targets) */
+.a11y-mode {
+  font-size: 18px;
+}
+
+.a11y-mode body,
+.a11y-mode {
+  background-color: #FFFFFF !important;
+  color: #000000 !important;
+}
+
+.a11y-mode .a11y-card {
+  border-color: #0F172A !important;
+  border-width: 2px !important;
+  background-color: #FFFFFF !important;
+}
+
+.a11y-mode button,
+.a11y-mode a,
+.a11y-mode input,
+.a11y-mode select,
+.a11y-mode textarea {
+  min-height: 48px;
+}
+
+/* Safe area padding for mobile bottom navigation */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Subtle ambient background drift (compositor-only) */
+@keyframes vaada-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -14px, 0) scale(1.04);
+  }
+}
+
+@keyframes vaada-drift-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-16px, 14px, 0) scale(1.03);
+  }
+}
+
+.animate-vaada-drift {
+  animation: vaada-drift 14s ease-in-out infinite;
+}
+
+.animate-vaada-drift-reverse {
+  animation: vaada-drift-reverse 18s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-vaada-drift,
+  .animate-vaada-drift-reverse {
+    animation: none !important;
+  }
+}
+
+/* Print Styles for Digital Agreement & Dispute Pack */
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-container {
+    box-shadow: none !important;
+    border: 1px solid #CBD5E1 !important;
+    margin: 0 !important;
+    padding: 16px !important;
+    max-width: 100% !important;
+  }
+}

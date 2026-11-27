@@ -1,0 +1,6 @@
+{
+  "name": "VAADA — Turning Spoken Promises into Trusted Proof",
+  "description": "Voice-first wage agreement, dual confirmation, payment tracking, and dispute assistance platform for India's informal workforce.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
